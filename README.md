@@ -46,8 +46,8 @@ If your `java` command is an old version, it looks for a newer JDK on your compu
 - **"Keeps growing"** marks a class that has only gone up lately. That can mean a leak, or just an app warming up.
 
 ## Good to know
-- Prototype. Tested on Windows 10 with the terminal engines that come with IntelliJ 2026.1 and VS Code, and on Linux with bash, zsh and fish.
-- The Mac version is new and has not been tried on a real Mac yet. If you do, please open an issue and say how it went.
+- Prototype. Tested on Windows 10 with the terminal engines that come with IntelliJ 2026.1 and VS Code, on Linux with bash, zsh and fish, and on Macs (Apple and Intel) with bash and zsh.
+- The Mac and Linux tests are automatic: nobody has used it by hand there yet, and copy and paste are untested. If you try it, please open an issue and say how it went.
 - With several apps running it takes the one started last. IDEs and build tools are skipped unless you name them.
 - When your app stops, the tank empties and waits for the next start.
 - Programs on the right don't get the mouse; it belongs to the divider and scrolling. In full-screen programs such as `less` and `vim`, the wheel works as arrow keys.
