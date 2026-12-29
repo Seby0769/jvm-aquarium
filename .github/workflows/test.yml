@@ -1,0 +1,24 @@
+name: test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  split:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 25 }
+      - run: java tools/Build.java
+      - run: python3 -m venv /tmp/py && /tmp/py/bin/pip install -q pyte
+      - run: if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y -qq zsh vim htop; fi
+      - run: /tmp/py/bin/python test/split.py bash
+        env: { LANG: en_US.UTF-8 }
+      - run: /tmp/py/bin/python test/split.py zsh
+        if: always()
+        env: { LANG: en_US.UTF-8 }

@@ -7,7 +7,7 @@ It lives in your terminal, also inside IntelliJ and VS Code: the tank on the lef
 ![The tank on the left, a working terminal on the right](demo-side.gif)
 
 ## Try it
-You need Windows and a JDK, version 22 or newer ([Adoptium](https://adoptium.net) has one). Your own app can run on an older Java.
+You need a JDK, version 22 or newer ([Adoptium](https://adoptium.net) has one). Your own app can run on an older Java.
 
 Download `jvm-aquarium.jar` from this project's Releases page, open a terminal in that folder and run:
 
@@ -23,7 +23,7 @@ That is a pretend shop with a memory leak. For your own app, leave out `--demo` 
 | `--demo-healthy` | the same shop without the leak |
 | `list` | the names of your running Java apps |
 | `--full` | just the tank, without the prompt beside it |
-| `--shell cmd.exe` | a different shell on the right |
+| `--shell zsh` | a different shell on the right |
 
 If your `java` command is an old version, it looks for a newer JDK on your computer and uses that.
 
@@ -46,11 +46,12 @@ If your `java` command is an old version, it looks for a newer JDK on your compu
 - **"Keeps growing"** marks a class that has only gone up lately. That can mean a leak, or just an app warming up.
 
 ## Good to know
-- Prototype. Tested on Windows 10 with the terminal engines that come with IntelliJ 2026.1 and VS Code.
+- Prototype. Tested on Windows 10 with the terminal engines that come with IntelliJ 2026.1 and VS Code, and on Linux with bash, zsh and fish.
+- The Mac version is new and has not been tried on a real Mac yet. If you do, please open an issue and say how it went.
 - With several apps running it takes the one started last. IDEs and build tools are skipped unless you name them.
 - When your app stops, the tank empties and waits for the next start.
-- Programs on the right don't get the mouse; it belongs to the divider and scrolling.
-- Mac and Linux only have the full-size tank so far, and no launcher yet.
+- Programs on the right don't get the mouse; it belongs to the divider and scrolling. In full-screen programs such as `less` and `vim`, the wheel works as arrow keys.
+- On Linux, copying uses `wl-copy`, `xclip` or `xsel` if you have one. Without them it asks your terminal, and not every terminal allows that. Pasting with a right-click needs one of the three.
 - "Your own" means anything that isn't Java or a well-known library, so an unusual library can sneak in.
 - It counts objects at most about once a second. Each count pauses your app briefly (8 to 24 ms in the demo) and takes longer on big heaps. Don't use it in production.
 - A fish's age follows its class, not one particular object. A busy app that keeps replacing its objects can still grow big fish.
@@ -60,6 +61,8 @@ If your `java` command is an old version, it looks for a newer JDK on your compu
 No libraries, no build tool. With JDK 22 or newer:
 
     java tools/Build.java        makes dist/jvm-aquarium.jar
+
+To test the split on Mac or Linux: `pip install pyte`, then `python3 test/split.py`.
 
 On Windows, `aquarium.cmd` also runs it straight from the source. Delete the `out` folder after changing the code.
 

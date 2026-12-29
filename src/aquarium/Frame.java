@@ -10,6 +10,9 @@ final class Frame {
     static final int DEFAULT = -1, PALETTE = 1 << 24; // a colour is one of these, or plain RGB
     static final int BOLD = 1, DIM = 2, ITALIC = 4, UNDERLINE = 8, INVERSE = 16, STRIKE = 32;
 
+    /** The older Terminal app on a Mac shows garbage when sent full colour. */
+    private static final boolean FULL_COLOUR = !"Apple_Terminal".equals(System.getenv("TERM_PROGRAM")) || System.getenv("COLORTERM") != null;
+
     final int cols, rows;
     final int[] ch, fg, bg, at;
     private final int[] ch0, fg0, bg0, at0;
@@ -55,9 +58,12 @@ final class Frame {
         else if (c >= PALETTE) {
             int n = c - PALETTE; // the first 16 follow the terminal's own theme
             if (n < 8) s.append(kind - 8 + n); else if (n < 16) s.append(kind + 52 + n - 8); else s.append(kind).append(";5;").append(n);
-        } else s.append(kind).append(";2;").append(c >> 16 & 255).append(';').append(c >> 8 & 255).append(';').append(c & 255);
+        } else if (!FULL_COLOUR) s.append(kind).append(";5;").append(16 + 36 * step(c >> 16 & 255) + 6 * step(c >> 8 & 255) + step(c & 255));
+        else s.append(kind).append(";2;").append(c >> 16 & 255).append(';').append(c >> 8 & 255).append(';').append(c & 255);
         s.append('m');
     }
+
+    private static int step(int v) { return v < 48 ? 0 : v < 115 ? 1 : (v - 35) / 40; }
 
     private static final int[] THEME = {0x1E1E1E, 0xE05561, 0x8CC265, 0xD18F52, 0x4AA5F0, 0xC162DE, 0x42B3C2, 0xD7DAE0, 0x6B7280, 0xFF616E, 0xA5E075, 0xF0A45D, 0x4DC4FF, 0xDE73FF, 0x4CD1E0, 0xFFFFFF};
 

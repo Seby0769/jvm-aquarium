@@ -1,9 +1,8 @@
 package aquarium;
 
-import java.awt.Toolkit;
-import java.awt.datatransfer.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.function.Supplier;
 import java.util.regex.*;
 
@@ -27,6 +26,7 @@ final class Window {
     private int scroll;
     private boolean selecting; private int ax, ay = -1, bx, by; // selected text, from a to b
     private Tank tank;
+    private volatile String copied;       // for the terminal itself to put on the clipboard
 
     /** @param command the shell to run on the right, or null for just the tank */
     Window(Supplier<int[]> size, Supplier<Jvm> app, Console console, String command) {
@@ -34,7 +34,7 @@ final class Window {
     }
 
     void run(double limit) throws Exception {
-        if (console != null) console.prepare(command != null);
+        console.prepare(command != null);
         Runtime.getRuntime().addShutdownHook(new Thread(this::leave));
         // Own screen, no line wrapping, and mouse reports for the divider and scrolling.
         write("\033[?1049h\033[2J\033[?25l\033[?7l" + (command != null ? "\033[?1002h\033[?1006h" : ""));
@@ -68,12 +68,18 @@ final class Window {
                 dirty = false;
                 b = frame.changes();
                 String cursor = screen != null && screen.cursor && scroll == 0 ? "\033[" + (screen.cy + 1) + ";" + (tankCols + 2 + screen.cx) + "H\033[?25h" : "";
-                if (b.length > 0 || full || !cursor.equals(cursorShown)) {
+                String ask = copied == null ? "" : "\033]52;c;" + Base64.getEncoder().encodeToString(copied.getBytes(StandardCharsets.UTF_8)) + "\007";
+                copied = null;
+                String modes = screen == null || Console.WINDOWS ? "" : "\033[?1" + (screen.arrows ? "h" : "l") + "\033[?2004" + (screen.paste ? "h" : "l");
+                if (b.length > 0 || full || !ask.isEmpty() || !cursor.equals(cursorShown) || !modes.equals(modesShown)) {
                     ByteArrayOutputStream all = new ByteArrayOutputStream(b.length + 64);
                     all.writeBytes("\033[?25l".getBytes());
                     if (full) all.writeBytes("\033[0m\033[2J".getBytes());
                     all.writeBytes(b);
+                    if (!modes.equals(modesShown)) all.writeBytes(modes.getBytes());
+                    all.writeBytes(ask.getBytes());
                     all.writeBytes(cursor.getBytes());
+                    modesShown = modes;
                     cursorShown = cursor;
                     b = all.toByteArray();
                 }
@@ -81,15 +87,15 @@ final class Window {
             if (b.length > 0) { out.write(b); out.flush(); }
         }
     }
-    private String cursorShown = "";
+    private String cursorShown = "", modesShown = "";
 
     private void write(String s) throws IOException { out.write(s.getBytes(StandardCharsets.UTF_8)); out.flush(); }
 
     private void leave() {
         synchronized (lock) { over = true; lock.notifyAll(); }
         if (shell != null) shell.close();
-        try { write("\033[?1006l\033[?1002l\033[0m\033[?7h\033[?25h\033[?1049l"); } catch (IOException ignored) { }
-        if (console != null) console.restore();
+        try { write((modesShown.isEmpty() ? "" : "\033[?1l\033[?2004l") + "\033[?1006l\033[?1002l\033[0m\033[?7h\033[?25h\033[?1049l"); } catch (IOException ignored) { }
+        console.restore();
     }
 
     private boolean layout() throws IOException {
@@ -111,7 +117,7 @@ final class Window {
     }
 
     private void startShell(int w, int h) throws IOException {
-        shell = new Console.Shell(command, w, h);
+        shell = console.start(command, w, h);
         screen = new Screen(w, h, s -> shell.type(s));
         daemon("shell-output", () -> {
             Reader in = new InputStreamReader(shell.output(), StandardCharsets.UTF_8);
@@ -163,11 +169,12 @@ final class Window {
     private void divide(int x) { share = Math.max(1, x) / (double) cols; dirty = true; lock.notifyAll(); }
 
     private void mouse(int button, int x, int y, boolean down) {
-        String copy = null;
+        String copy = null, typed = "";
         synchronized (lock) {
             boolean move = (button & 32) != 0;
             int key = button & ~(32 | 4 | 8 | 16), sx = Math.max(0, Math.min(screen.cols - 1, x - tankCols - 1)), sy = screen.history.size() - scroll + Math.max(0, Math.min(rows - 1, y));
-            if (key == 64 || key == 65) scroll = Math.max(0, Math.min(screen.history.size(), scroll + (key == 64 ? 3 : -3)));
+            if ((key == 64 || key == 65) && screen.fullScreen()) typed = ("\033" + (screen.arrows ? "O" : "[") + (key == 64 ? "A" : "B")).repeat(3);
+            else if (key == 64 || key == 65) scroll = Math.max(0, Math.min(screen.history.size(), scroll + (key == 64 ? 3 : -3)));
             else if (dragging) { if (down) divide(x); if (!down) dragging = false; }
             else if (selecting) {
                 bx = sx; by = sy;
@@ -177,12 +184,13 @@ final class Window {
                 else if (x < tankCols) tank.poke(x, y * 2);
                 else { selecting = true; ax = bx = sx; ay = by = sy; }
             } else if (down && !move && key == 2 && x > tankCols) daemon("paste", () -> {
-                String s = (String) Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
-                shell.type(s.replace("\r\n", "\r").replace('\n', '\r'));
+                String s = Clipboard.get().replace("\r\n", "\r").replace('\n', '\r');
+                shell.type(screen.paste ? "\033[200~" + s.replace("\033", "") + "\033[201~" : s);
             });
             dirty = true; lock.notifyAll();
         }
-        if (copy != null && !copy.isBlank()) { String c = copy; daemon("copy", () -> Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(c), null)); }
+        shell.type(typed);
+        if (copy != null && !copy.isBlank()) { String c = copy; daemon("copy", () -> { if (!Clipboard.set(c)) copied = c; }); }
     }
 
     private boolean backwards() { return by < ay || by == ay && bx < ax; }
@@ -197,7 +205,8 @@ final class Window {
             for (int x = 0; x < w; x++) {
                 long here = (long) (first + y) * w + x;
                 int mark = here >= from && here <= to ? Frame.INVERSE : 0;
-                if (x < l.ch().length) f.put(left + x, y, l.ch()[x], l.fg()[x], l.bg()[x], l.at()[x] ^ mark); else f.put(left + x, y, ' ', Frame.DEFAULT, Frame.DEFAULT, mark);
+                if (x == w - 1 && x + 1 < l.ch().length && l.ch()[x + 1] == 0) f.put(left + x, y, ' ', Frame.DEFAULT, l.bg()[x], mark); // half of a wide character
+                else if (x < l.ch().length) f.put(left + x, y, l.ch()[x], l.fg()[x], l.bg()[x], l.at()[x] ^ mark); else f.put(left + x, y, ' ', Frame.DEFAULT, Frame.DEFAULT, mark);
             }
             boolean grip = Math.abs(y - rows / 2) <= 1;
             f.put(tankCols, y, grip || dragging ? '\u2503' : '\u2502', dragging ? 0xFFD34D : grip ? 0xB9D4E6 : 0x3D4B5C, Frame.DEFAULT, 0);

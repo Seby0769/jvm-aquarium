@@ -22,14 +22,13 @@ public final class Main {
             for (var v : all) System.out.println("  " + v.id() + "  " + v.displayName());
             return;
         }
-        Console console = Console.WINDOWS ? new Console() : null;
+        Console console = Console.open();
         boolean split = frames == null && size == null && !full;
         if (split && System.getenv("AQUARIUM") != null) {
             System.out.println("You are already next to the tank. It shows your Java app as soon as one runs. Type exit to close it.");
             return;
         }
-        if (split && console == null) { System.out.println("The split view only works on Windows for now, so this is just the tank."); Thread.sleep(2500); split = false; }
-        if (frames == null && size == null && console != null && !console.exists()) { System.err.println("The aquarium needs a terminal to draw in."); System.exit(1); }
+        if (frames == null && size == null && !console.exists()) { System.err.println("The aquarium needs a terminal to draw in."); System.exit(1); }
 
         if (demo != null) {
             Process shop = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xmx256m", "-cp", System.getProperty("java.class.path"), "LeakyShop", demo, String.valueOf(ProcessHandle.current().pid()))
@@ -42,8 +41,7 @@ public final class Main {
         else {
             Supplier<int[]> window;
             if (size != null) { int[] fixed = parse(size); window = () -> fixed; }
-            else if (console != null) window = console::size;
-            else { Terminal t = new Terminal(); t.ready(); window = () -> new int[]{t.cols, t.rows}; }
+            else window = console::size;
             new Window(window, () -> watch.jvm, console, split ? shell != null ? shell : shell() : null).run(limit);
         }
         System.exit(0);
@@ -60,7 +58,8 @@ public final class Main {
             if (c.matches(kind)) near = c; else break;
             if (!c.toLowerCase().endsWith("cmd.exe")) break;
         }
-        if (near == null) near = "powershell.exe";
+        if (near == null && !Console.WINDOWS) near = System.getenv("SHELL");
+        if (near == null || near.isBlank()) near = Console.WINDOWS ? "powershell.exe" : "/bin/sh";
         String low = near.toLowerCase();
         return "\"" + near + "\"" + (low.contains("powershell") || low.contains("pwsh") ? " -NoLogo" : low.contains("bash") ? " -i" : "");
     }

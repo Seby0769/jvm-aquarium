@@ -13,7 +13,7 @@ final class Screen {
             for (int i = Math.max(0, from); i < Math.min(to, ch.length); i++) { ch[i] = ' '; fg[i] = Frame.DEFAULT; bg[i] = back; at[i] = 0; }
         }
         Line fit(int n) {
-            if (n == ch.length) return this;
+            if (n <= ch.length) return this; // keep what no longer fits, for when there is room again
             Line l = new Line(n);
             int m = Math.min(n, ch.length);
             System.arraycopy(ch, 0, l.ch, 0, m); System.arraycopy(fg, 0, l.fg, 0, m); System.arraycopy(bg, 0, l.bg, 0, m); System.arraycopy(at, 0, l.at, 0, m);
@@ -23,10 +23,14 @@ final class Screen {
 
     int cols, rows, cx, cy;
     boolean cursor = true;
+    boolean arrows, paste; // the shell wants other codes for arrow keys, and pasted text marked
     final List<Line> history = new ArrayList<>();
     private List<Line> lines = new ArrayList<>(), behind; // behind: the normal screen while a full-screen program runs
-    private int top, bottom, fg = Frame.DEFAULT, bg = Frame.DEFAULT, at, sx, sy, last = ' ';
-    private boolean wrap;
+    private int top, bottom, fg = Frame.DEFAULT, bg = Frame.DEFAULT, at, mx, my, last = ' ';
+    private int[] saved = {0, 0, Frame.DEFAULT, Frame.DEFAULT, 0};
+    private boolean wrap, autowrap = true, insert;
+    private final boolean[] boxes = new boolean[2]; // whether each of the two character sets draws lines
+    private int set;
     private final Consumer<String> reply;
 
     Screen(int cols, int rows, Consumer<String> reply) {
@@ -35,6 +39,8 @@ final class Screen {
     }
 
     Line line(int n) { return n < history.size() ? history.get(n) : lines.get(n - history.size()); }
+
+    boolean fullScreen() { return behind != null; }
 
     void resize(int c, int r) {
         while (rows > r) {
@@ -50,7 +56,7 @@ final class Screen {
 
     private void remember(Line l) { history.add(l); if (history.size() > HISTORY) history.subList(0, HISTORY / 10).clear(); }
 
-    private int state; // 0 text, 1 after escape, 2 inside [ codes, 3 inside a title or other string, 4 skip one
+    private int state; // 0 text, 1 after escape, 2 inside [ codes, 3 inside a title or other string, 4 skip one, 5 and 6 choose a character set
     private final StringBuilder args = new StringBuilder();
     private char high;
 
@@ -70,6 +76,7 @@ final class Screen {
                 else if (c < 32) control(c);
                 else args.append(c);
             }
+            case 5, 6 -> { boxes[state - 5] = c == '0'; state = 0; }
             default -> state = 0;
         }
     }
@@ -79,6 +86,7 @@ final class Screen {
             case '\r' -> { cx = 0; wrap = false; }
             case '\n', 11, 12 -> down();
             case '\b' -> { cx = Math.max(0, cx - 1); wrap = false; }
+            case 14, 15 -> set = 15 - c;
             case '\t' -> cx = Math.min(cols - 1, (cx / 8 + 1) * 8);
             default -> { }
         }
@@ -89,13 +97,14 @@ final class Screen {
         switch (c) {
             case '[' -> { args.setLength(0); state = 2; }
             case ']', 'P', '_', '^', 'X' -> state = 3;
-            case '(', ')', '*', '+', '#', '%', ' ' -> state = 4;
-            case '7' -> { sx = cx; sy = cy; }
-            case '8' -> move(sx, sy);
+            case '(', ')' -> state = c == '(' ? 5 : 6;
+            case '*', '+', '#', '%', ' ' -> state = 4;
+            case '7' -> save();
+            case '8' -> load();
             case 'D' -> down();
             case 'E' -> { cx = 0; down(); }
             case 'M' -> { if (cy == top) scroll(top, -1); else cy = Math.max(0, cy - 1); wrap = false; }
-            case 'c' -> { fg = bg = Frame.DEFAULT; at = 0; erase(2); move(0, 0); }
+            case 'c' -> { fg = bg = Frame.DEFAULT; at = 0; arrows = paste = insert = boxes[0] = boxes[1] = false; autowrap = cursor = true; set = 0; mode(1049, false); erase(2); move(0, 0); }
             default -> { }
         }
     }
@@ -103,10 +112,13 @@ final class Screen {
     private void print(char c) {
         if (Character.isHighSurrogate(c)) { high = c; return; }
         int p = Character.isLowSurrogate(c) ? Character.toCodePoint(high, c) : c;
+        if (boxes[set] && c >= '`' && c <= '~') p = "\u25C6\u2592\u2409\u240C\u240D\u240A\u00B0\u00B1\u2424\u240B\u2518\u2510\u250C\u2514\u253C\u23BA\u23BB\u2500\u23BC\u23BD\u251C\u2524\u2534\u252C\u2502\u2264\u2265\u03C0\u2260\u00A3\u00B7".charAt(c - '`');
         int w = width(p);
         if (w == 0) return;
-        if (wrap || cx + w > cols) { cx = 0; down(); }
+        if (cx + w > cols && !autowrap) cx = Math.max(0, cols - w);
+        else if (wrap && autowrap || cx + w > cols) { cx = 0; down(); }
         Line l = lines.get(cy);
+        if (insert) shift(l, -w);
         if (l.ch[cx] == 0 && cx > 0) l.ch[cx - 1] = ' ';                      // overwriting half of a wide character
         if (cx + w < cols && l.ch[cx + w] == 0) l.ch[cx + w] = ' ';
         for (int i = 0; i < w && cx + i < cols; i++) { l.ch[cx + i] = i == 0 ? p : 0; l.fg[cx + i] = fg; l.bg[cx + i] = bg; l.at[cx + i] = at; }
@@ -141,7 +153,7 @@ final class Screen {
     private void erase(int kind) {
         if (kind == 3) { history.clear(); return; }
         for (int y = kind == 0 ? cy : 0; y <= (kind == 1 ? cy : rows - 1); y++)
-            lines.get(y).clear(y == cy && kind == 0 ? cx : 0, y == cy && kind == 1 ? cx + 1 : cols, bg);
+            lines.get(y).clear(y == cy && kind == 0 ? cx : 0, y == cy && kind == 1 ? cx + 1 : Integer.MAX_VALUE, bg);
     }
 
     private void code(char c) {
@@ -167,7 +179,7 @@ final class Screen {
             case 'd' -> move(cx, n - 1);
             case 'H', 'f' -> move((p.length > 1 ? Math.max(1, p[1]) : 1) - 1, n - 1);
             case 'J' -> erase(p[0]);
-            case 'K' -> l.clear(p[0] == 0 ? cx : 0, p[0] == 1 ? cx + 1 : cols, bg);
+            case 'K' -> l.clear(p[0] == 0 ? cx : 0, p[0] == 1 ? cx + 1 : Integer.MAX_VALUE, bg);
             case 'X' -> l.clear(cx, cx + n, bg);
             case 'P', '@' -> shift(l, c == 'P' ? n : -n);
             case 'L' -> { if (cy >= top && cy <= bottom) insert(-n); }
@@ -176,8 +188,10 @@ final class Screen {
             case 'T' -> scroll(top, -n);
             case 'b' -> { for (int i = 0; i < Math.min(n, cols * rows); i++) for (char q : Character.toChars(last)) print(q); }
             case 'r' -> { int b = p.length > 1 && p[1] > 0 ? Math.min(p[1], rows) : rows; if (n < b) { top = n - 1; bottom = b - 1; } move(0, 0); }
-            case 's' -> { sx = cx; sy = cy; }
-            case 'u' -> move(sx, sy);
+            case 's' -> save();
+            case 'u' -> load();
+            case 'Z' -> move((cx + 7) / 8 * 8 - 8 * n, cy);
+            case 'h', 'l' -> { if (p[0] == 4) insert = c == 'h'; }
             case 'm' -> style(p);
             case 'n' -> { if (p[0] == 6) reply.accept("\033[" + (cy + 1) + ";" + (cx + 1) + "R"); else if (p[0] == 5) reply.accept("\033[0n"); }
             case 'c' -> reply.accept("\033[?61;6;22c");
@@ -194,18 +208,25 @@ final class Screen {
     private void shift(Line l, int n) {
         int m = Math.min(Math.abs(n), cols - cx), len = cols - cx - m;
         for (int[] a : new int[][]{l.ch, l.fg, l.bg, l.at}) System.arraycopy(a, n > 0 ? cx + m : cx, a, n > 0 ? cx : cx + m, len);
-        if (n > 0) l.clear(cols - m, cols, bg); else l.clear(cx, cx + m, bg);
+        if (n > 0) l.clear(cols - m, Integer.MAX_VALUE, bg); else l.clear(cx, cx + m, bg);
     }
 
     private void mode(int m, boolean on) {
         if (m == 25) cursor = on;
+        else if (m == 1) arrows = on;
+        else if (m == 7) autowrap = on;
+        else if (m == 2004) paste = on;
+        else if (m == 1048) { if (on) save(); else load(); }
         else if (m == 1049 || m == 1047 || m == 47) {
             if (on == (behind != null)) return;
-            if (on) { behind = lines; sx = cx; sy = cy; lines = new ArrayList<>(); for (int i = 0; i < rows; i++) lines.add(new Line(cols)); }
-            else { lines = behind; behind = null; move(sx, sy); }
+            if (on) { behind = lines; mx = cx; my = cy; lines = new ArrayList<>(); for (int i = 0; i < rows; i++) lines.add(new Line(cols)); }
+            else { lines = behind; behind = null; move(mx, my); }
             top = 0; bottom = rows - 1;
         }
     }
+
+    private void save() { saved = new int[]{cx, cy, fg, bg, at}; }
+    private void load() { move(saved[0], saved[1]); fg = saved[2]; bg = saved[3]; at = saved[4]; }
 
     private void style(int[] p) {
         for (int i = 0; i < p.length; i++) {
@@ -239,7 +260,7 @@ final class Screen {
         for (int y = y1; y <= y2 && y < history.size() + rows; y++) {
             Line l = line(y);
             StringBuilder t = new StringBuilder();
-            for (int x = y == y1 ? x1 : 0; x <= (y == y2 ? x2 : l.ch.length - 1) && x < l.ch.length; x++) if (l.ch[x] != 0) t.appendCodePoint(l.ch[x]);
+            for (int x = y == y1 ? x1 : 0; x <= (y == y2 ? x2 : cols - 1) && x < l.ch.length; x++) if (l.ch[x] != 0) t.appendCodePoint(l.ch[x]);
             s.append(t.toString().stripTrailing());
             if (y < y2) s.append(System.lineSeparator());
         }
